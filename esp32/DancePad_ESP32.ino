@@ -46,7 +46,9 @@ void IRAM_ATTR isrGenerica(DirecaoSeta dir, uint8_t pino) {
   if (agora - ultimoClique[dir] > 140) {
     if (digitalRead(pino) == LOW) {
       ultimoClique[dir] = agora;
-      digitalWrite(PIN_LED, HIGH); // Acende o LED no pino 19 na mesma hora!
+      if (dir == SETA_UP) {
+        digitalWrite(PIN_LED, HIGH); // Acende EXCLUSIVAMENTE quando for a seta de CIMA!
+      }
       EventoPasso_t ev = { dir, agora };
       BaseType_t xHigherPriorityTaskWoken = pdFALSE;
       xQueueSendFromISR(filaPassos, &ev, &xHigherPriorityTaskWoken);
@@ -290,10 +292,9 @@ void loop() {
     processarConfigSerial(linha);
   }
 
-  // O LED no pino 19 fica LIGADO enquanto a seta estiver apertada (LOW)
-  // No momento que você solta o botão, ele apaga na hora!
-  if (digitalRead(PIN_UP) == LOW || digitalRead(PIN_DOWN) == LOW ||
-      digitalRead(PIN_LEFT) == LOW || digitalRead(PIN_RIGHT) == LOW) {
+  // O LED no pino 19 fica LIGADO EXCLUSIVAMENTE para a seta de CIMA (PIN_UP)
+  // No momento que você solta o botão de cima, ele apaga na hora!
+  if (digitalRead(PIN_UP) == LOW) {
     digitalWrite(PIN_LED, HIGH);
   } else {
     digitalWrite(PIN_LED, LOW);
