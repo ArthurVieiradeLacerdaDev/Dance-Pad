@@ -131,6 +131,7 @@ mqttClient.addEventListener('message', ({ detail }) => {
   }
 
   if (detail.topic === mqttConfig.topic) {
+    updateEspHardwareUI(true, { ip: 'Ativo' });
     const accepted = input.receive(detail.payload);
     let parsedDir = '';
     try {

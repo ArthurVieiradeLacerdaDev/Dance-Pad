@@ -21,6 +21,9 @@ bool wifiConectando  = false;
 #define PIN_RIGHT   4  // D4  -> Direita
 #define PIN_LEFT    5  // D5  -> Esquerda
 
+// Pino de LED para teste visual (D19)
+#define PIN_LED    19  // D19 -> LED externo (ou teste)
+
 // =================================================================
 // 2. ESTRUTURAS DO FREERTOS (REGRAS DO PROF. EVILASIO)
 // =================================================================
@@ -43,6 +46,7 @@ void IRAM_ATTR isrGenerica(DirecaoSeta dir, uint8_t pino) {
   if (agora - ultimoClique[dir] > 140) {
     if (digitalRead(pino) == LOW) {
       ultimoClique[dir] = agora;
+      digitalWrite(PIN_LED, HIGH); // Acende o LED no pino 19 na mesma hora!
       EventoPasso_t ev = { dir, agora };
       BaseType_t xHigherPriorityTaskWoken = pdFALSE;
       xQueueSendFromISR(filaPassos, &ev, &xHigherPriorityTaskWoken);
@@ -157,6 +161,10 @@ void TaskMQTT(void* pvParameters) {
       Serial.println("----------------------------------------------");
 
       mqttClient.publish(topic_passos.c_str(), payload);
+
+      // Mantém o LED aceso por 80ms para dar tempo de ver a piscada
+      vTaskDelay(pdMS_TO_TICKS(80));
+      digitalWrite(PIN_LED, LOW); // Apaga o LED
     }
   }
 }
@@ -242,6 +250,14 @@ void setup() {
   pinMode(PIN_DOWN, INPUT_PULLUP);
   pinMode(PIN_LEFT, INPUT_PULLUP);
   pinMode(PIN_RIGHT, INPUT_PULLUP);
+
+  // Configura o pino 19 como saída para o LED
+  pinMode(PIN_LED, OUTPUT);
+  digitalWrite(PIN_LED, LOW);
+
+  // Pisca o LED do pino 19 duas vezes para teste inicial na hora que liga
+  digitalWrite(PIN_LED, HIGH); delay(120); digitalWrite(PIN_LED, LOW); delay(120);
+  digitalWrite(PIN_LED, HIGH); delay(120); digitalWrite(PIN_LED, LOW);
 
   attachInterrupt(digitalPinToInterrupt(PIN_UP), isrUp, FALLING);
   attachInterrupt(digitalPinToInterrupt(PIN_DOWN), isrDown, FALLING);
