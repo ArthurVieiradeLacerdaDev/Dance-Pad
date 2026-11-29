@@ -5,7 +5,6 @@
 // =================================================================
 // 1. CONFIGURAÇÕES 100% DINÂMICAS (MEMÓRIA FLASH NVS)
 // =================================================================
-// ZERO valores fixos no código! Tudo vem exclusivamente do site Web.
 Preferences prefs;
 
 String wifi_ssid     = "";
@@ -13,6 +12,8 @@ String wifi_password = "";
 String mqtt_broker   = "";
 int    mqtt_port     = 1883;
 String topic_passos  = "str/ddr/passos";
+
+bool wifiConectando  = false;
 
 // Pinagem oficial:
 #define PIN_UP     15  // D15 -> Cima
@@ -64,29 +65,35 @@ WiFiClient espClient;
 PubSubClient mqttClient(espClient);
 
 void conectarWiFi() {
-  if (wifi_ssid.length() == 0) return;
+  if (wifi_ssid.length() == 0 || wifiConectando) return;
+  wifiConectando = true;
 
+  Serial.println("\n----------------------------------------------");
   Serial.print("[Wi-Fi] Conectando à rede: ");
   Serial.println(wifi_ssid);
-  WiFi.disconnect();
-  delay(100);
+
+  WiFi.disconnect(true);
+  delay(200);
   WiFi.mode(WIFI_STA);
   WiFi.begin(wifi_ssid.c_str(), wifi_password.c_str());
 
   int tentativas = 0;
-  while (WiFi.status() != WL_CONNECTED && tentativas < 25) {
+  while (WiFi.status() != WL_CONNECTED && tentativas < 30) {
     delay(400);
     Serial.print(".");
     tentativas++;
   }
 
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.println("\n[Wi-Fi] Conectado com sucesso!");
-    Serial.print("[Wi-Fi] IP do ESP32: ");
+    Serial.println("\n[Wi-Fi] CONECTADO COM SUCESSO!");
+    Serial.print("[Wi-Fi] IP obtido pelo ESP32: ");
     Serial.println(WiFi.localIP());
   } else {
-    Serial.println("\n[Wi-Fi] Não foi possível conectar. Ajuste os dados no formulário do site Web!");
+    Serial.println("\n[Wi-Fi] FALHA NA CONEXÃO!");
+    Serial.println("Dicas: verifique a senha digitada ou use a rede 2.4GHz.");
   }
+  Serial.println("----------------------------------------------");
+  wifiConectando = false;
 }
 
 void reconectarMQTT() {
@@ -101,13 +108,23 @@ void reconectarMQTT() {
     Serial.print("[MQTT] Conectando ao Broker (");
     Serial.print(mqtt_broker);
     Serial.print(")... ");
-    if (mqttClient.connect(clientId.c_str())) {
+    const char* willTopic = "str/ddr/status";
+    const char* willMsg   = "{\"device\":\"ESP32\",\"status\":\"offline\"}";
+
+    if (mqttClient.connect(clientId.c_str(), willTopic, 0, true, willMsg)) {
       Serial.println("CONECTADO COM SUCESSO!");
+
+      // Notifica o jogo Web que o ESP32 está ONLINE (mensagem retida)
+      char statusMsg[96];
+      snprintf(statusMsg, sizeof(statusMsg),
+               "{\"device\":\"ESP32\",\"status\":\"online\",\"ip\":\"%s\"}",
+               WiFi.localIP().toString().c_str());
+      mqttClient.publish(willTopic, statusMsg, true);
     } else {
       Serial.print("Falhou (rc=");
       Serial.print(mqttClient.state());
-      Serial.println("). Tentando em 1.5s...");
-      vTaskDelay(pdMS_TO_TICKS(1500));
+      Serial.println("). Tentando em 2s...");
+      vTaskDelay(pdMS_TO_TICKS(2000));
       break;
     }
   }
@@ -118,7 +135,6 @@ void TaskMQTT(void* pvParameters) {
   char payload[64];
 
   for (;;) {
-    // Se ainda não tiver configuração salva, fica dormindo esperando o formulário do site
     if (wifi_ssid.length() == 0 || mqtt_broker.length() == 0) {
       vTaskDelay(pdMS_TO_TICKS(500));
       continue;
@@ -162,7 +178,7 @@ void processarConfigSerial(String linha) {
   linha.trim();
   if (!linha.startsWith("CFG:")) return;
   String json = linha.substring(4);
-  Serial.println("\n⚙️ [CONFIG] Recebida nova configuração do Site Web!");
+  Serial.println("\n⚙️ [CONFIG] Nova configuração recebida do Site Web!");
 
   String novoSsid   = extrairCampo(json, "ssid");
   String novaPass   = extrairCampo(json, "pass");
@@ -187,11 +203,10 @@ void processarConfigSerial(String linha) {
   Serial.print("   - Broker MQTT: "); Serial.println(mqtt_broker);
   Serial.print("   - Tópico     : "); Serial.println(topic_passos);
 
-  // Aplica e conecta imediatamente
+  // Aplica novo broker e desconecta para reconectar suavemente
   mqttClient.disconnect();
   mqttClient.setServer(mqtt_broker.c_str(), mqtt_port);
-  conectarWiFi();
-  reconectarMQTT();
+  WiFi.disconnect();
 }
 
 // =================================================================
@@ -200,9 +215,9 @@ void processarConfigSerial(String linha) {
 void setup() {
   Serial.begin(115200);
   delay(1000);
-  Serial.println("\n🎮 INICIANDO DANCE-PAD ARCADE (100% Dinâmico via Web)");
+  Serial.println("\n🎮 INICIANDO DANCE-PAD ARCADE (Configuração Dinâmica)");
 
-  // Lê o que estiver salvo na memória Flash permanente
+  // Lê configurações da memória Flash NVS
   prefs.begin("dancepad", true);
   wifi_ssid     = prefs.getString("ssid", "");
   wifi_password = prefs.getString("pass", "");
@@ -222,6 +237,10 @@ void setup() {
 
   filaPassos = xQueueCreate(16, sizeof(EventoPasso_t));
 
+  if (mqtt_broker.length() > 0) {
+    mqttClient.setServer(mqtt_broker.c_str(), mqtt_port);
+  }
+
   // Cria a Tarefa FreeRTOS no Core 1
   xTaskCreatePinnedToCore(
     TaskMQTT,
@@ -233,22 +252,18 @@ void setup() {
     1
   );
 
-  // Se não tiver nada salvo na Flash ainda:
   if (wifi_ssid.length() == 0 || mqtt_broker.length() == 0) {
     Serial.println("\n⚠️ [MEMÓRIA LIMPA - AGUARDANDO CONFIGURAÇÃO]");
-    Serial.println("Nenhuma rede cadastrada. Abra o site http://localhost:4173 e envie os dados pelo formulário!");
+    Serial.println("Envie os dados pelo formulário do site Web!");
   } else {
-    Serial.println("📋 Configurações carregadas da memória Flash:");
+    Serial.println("📋 Configurações carregadas da Flash:");
     Serial.print("   - Wi-Fi : "); Serial.println(wifi_ssid);
     Serial.print("   - Broker: "); Serial.println(mqtt_broker);
     Serial.print("   - Tópico: "); Serial.println(topic_passos);
-    mqttClient.setServer(mqtt_broker.c_str(), mqtt_port);
-    conectarWiFi();
   }
 }
 
 void loop() {
-  // Escuta comandos vindos do Site Web via USB
   if (Serial.available()) {
     String linha = Serial.readStringUntil('\n');
     processarConfigSerial(linha);

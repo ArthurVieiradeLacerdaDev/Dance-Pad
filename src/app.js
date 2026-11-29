@@ -78,12 +78,58 @@ function updateConnectionUI(state, detail = '') {
   }
 }
 
+function updateEspHardwareUI(online, info = {}) {
+  const dot = $('esp-status-dot');
+  const text = $('esp-status-text');
+  const liveText = $('esp-live-status-text');
+  const liveDot = $('esp-live-dot');
+
+  if (online) {
+    if (dot) dot.style.background = '#22c55e';
+    if (text) {
+      text.textContent = 'ESP32: Online 🟢';
+      text.style.color = '#22c55e';
+    }
+    if (liveText) {
+      liveText.textContent = `🟢 Conectado ao Broker! IP: ${info.ip || 'OK'}`;
+      liveText.style.color = '#22c55e';
+    }
+    if (liveDot) liveDot.style.background = '#22c55e';
+  } else {
+    if (dot) dot.style.background = '#94a3b8';
+    if (text) {
+      text.textContent = 'ESP32: Offline';
+      text.style.color = '#94a3b8';
+    }
+    if (liveText) {
+      liveText.textContent = '⚪ Aguardando ESP32 conectar ao Broker...';
+      liveText.style.color = '#f59e0b';
+    }
+    if (liveDot) liveDot.style.background = '#64748b';
+  }
+}
+
 mqttClient.addEventListener('status', ({ detail }) => {
   console.log(`%c[MQTT STATUS] 🔄 Estado: ${detail.state.toUpperCase()}`, 'color: #f1ca78; font-weight: bold;', detail.detail);
   updateConnectionUI(detail.state, detail.detail);
+  if (detail.state !== 'connected') {
+    updateEspHardwareUI(false);
+  }
 });
 
 mqttClient.addEventListener('message', ({ detail }) => {
+  if (detail.topic === 'str/ddr/status') {
+    try {
+      const data = typeof detail.payload === 'string' ? JSON.parse(detail.payload) : detail.payload;
+      const isOnline = data.status === 'online';
+      updateEspHardwareUI(isOnline, data);
+      if (isOnline) {
+        toast(`🎮 Tapete ESP32 Online! (IP: ${data.ip || 'OK'})`);
+      }
+    } catch {}
+    return;
+  }
+
   if (detail.topic === mqttConfig.topic) {
     const accepted = input.receive(detail.payload);
     let parsedDir = '';
@@ -111,7 +157,7 @@ mqttClient.addEventListener('message', ({ detail }) => {
 // Auto-conectar ao carregar se configurado previamente
 setTimeout(() => {
   try {
-    mqttClient.connect({ url: mqttConfig.url, subscriptions: [mqttConfig.topic] });
+    mqttClient.connect({ url: mqttConfig.url, subscriptions: [mqttConfig.topic, 'str/ddr/status'] });
   } catch {}
 }, 500);
 
@@ -457,6 +503,7 @@ async function openMqttModal() {
 
 $('mqtt-settings-btn').addEventListener('click', openMqttModal);
 $('connection-indicator').addEventListener('click', openMqttModal);
+$('esp-hardware-indicator')?.addEventListener('click', openMqttModal);
 
 $('mqtt-preset-hivemq')?.addEventListener('click', () => {
   $('mqtt-url-input').value = 'wss://broker.hivemq.com:8884/mqtt';
@@ -561,7 +608,7 @@ $('mqtt-connect-btn').addEventListener('click', () => {
   mqttConfig.topic = $('mqtt-topic-input').value.trim() || 'str/ddr/passos';
   mqttConfig.cmdTopic = $('mqtt-cmd-topic-input').value.trim() || 'str/ddr/comando';
   try { localStorage.setItem('evil-dance-mqtt-config', JSON.stringify(mqttConfig)); } catch {}
-  mqttClient.connect({ url: mqttConfig.url, subscriptions: [mqttConfig.topic] });
+  mqttClient.connect({ url: mqttConfig.url, subscriptions: [mqttConfig.topic, 'str/ddr/status'] });
   $('mqtt-modal').close();
   toast('Conectando ao broker MQTT...');
 });

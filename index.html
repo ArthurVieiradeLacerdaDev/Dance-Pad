@@ -28,6 +28,7 @@
     <div class="connection-wrap">
       <button id="mqtt-settings-btn" class="btn-mqtt-toggle" title="Configurar conexão MQTT"><svg class="icon"><use href="#i-settings"/></svg><span>MQTT</span></button>
       <span class="connection" id="connection-indicator"><span class="status-dot" id="status-dot"></span><svg class="icon"><use href="#i-keyboard"/></svg><span id="connection-text">Modo teclado</span></span>
+      <span class="connection" id="esp-hardware-indicator" style="cursor: pointer;" title="Status do ESP32 físico"><span class="status-dot" id="esp-status-dot" style="background: #94a3b8;"></span><span id="esp-status-text" style="font-size: 11px; color: #94a3b8;">ESP32: Offline</span></span>
     </div>
   </header>
   <main id="library" class="page">
@@ -150,6 +151,14 @@
   <dialog id="mqtt-modal" class="modal-config">
     <h3>📡 Conexão MQTT (Broker / ESP32)</h3>
     <p>Conecte o navegador a um broker MQTT via WebSockets para receber as pisadas do tapete em tempo real.</p>
+
+    <div id="esp-live-card" style="padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; background: rgba(15,23,42,0.8); border: 1px solid rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: space-between;">
+      <div>
+        <div style="font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; font-weight: 600;">Hardware ESP32</div>
+        <div id="esp-live-status-text" style="font-weight: bold; font-size: 13px; color: #f59e0b; margin-top: 2px;">⚪ Aguardando ESP32 conectar ao Broker...</div>
+      </div>
+      <span id="esp-live-dot" style="width: 12px; height: 12px; border-radius: 50%; background: #64748b; display: inline-block; transition: background 0.3s;"></span>
+    </div>
     
     <div style="margin-bottom: 12px; display: flex; gap: 8px; flex-wrap: wrap;">
       <button type="button" id="mqtt-preset-hivemq" class="button secondary" style="font-size: 11px; padding: 5px 9px;">🌐 HiveMQ Público (WSS)</button>
