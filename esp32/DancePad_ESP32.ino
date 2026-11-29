@@ -161,10 +161,6 @@ void TaskMQTT(void* pvParameters) {
       Serial.println("----------------------------------------------");
 
       mqttClient.publish(topic_passos.c_str(), payload);
-
-      // Mantém o LED aceso por 80ms para dar tempo de ver a piscada
-      vTaskDelay(pdMS_TO_TICKS(80));
-      digitalWrite(PIN_LED, LOW); // Apaga o LED
     }
   }
 }
@@ -255,10 +251,6 @@ void setup() {
   pinMode(PIN_LED, OUTPUT);
   digitalWrite(PIN_LED, LOW);
 
-  // Pisca o LED do pino 19 duas vezes para teste inicial na hora que liga
-  digitalWrite(PIN_LED, HIGH); delay(120); digitalWrite(PIN_LED, LOW); delay(120);
-  digitalWrite(PIN_LED, HIGH); delay(120); digitalWrite(PIN_LED, LOW);
-
   attachInterrupt(digitalPinToInterrupt(PIN_UP), isrUp, FALLING);
   attachInterrupt(digitalPinToInterrupt(PIN_DOWN), isrDown, FALLING);
   attachInterrupt(digitalPinToInterrupt(PIN_LEFT), isrLeft, FALLING);
@@ -297,5 +289,15 @@ void loop() {
     String linha = Serial.readStringUntil('\n');
     processarConfigSerial(linha);
   }
-  vTaskDelay(pdMS_TO_TICKS(50));
+
+  // O LED no pino 19 fica LIGADO enquanto a seta estiver apertada (LOW)
+  // No momento que você solta o botão, ele apaga na hora!
+  if (digitalRead(PIN_UP) == LOW || digitalRead(PIN_DOWN) == LOW ||
+      digitalRead(PIN_LEFT) == LOW || digitalRead(PIN_RIGHT) == LOW) {
+    digitalWrite(PIN_LED, HIGH);
+  } else {
+    digitalWrite(PIN_LED, LOW);
+  }
+
+  vTaskDelay(pdMS_TO_TICKS(10));
 }
