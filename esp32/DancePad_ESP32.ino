@@ -203,10 +203,23 @@ void processarConfigSerial(String linha) {
   Serial.print("   - Broker MQTT: "); Serial.println(mqtt_broker);
   Serial.print("   - Tópico     : "); Serial.println(topic_passos);
 
-  // Aplica novo broker e desconecta para reconectar suavemente
+  // Aplica novo broker e inicia conexão imediata para dar feedback na USB
   mqttClient.disconnect();
   mqttClient.setServer(mqtt_broker.c_str(), mqtt_port);
-  WiFi.disconnect();
+  
+  Serial.println("STATUS:WIFI_CONNECTING");
+  conectarWiFi();
+
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.print("STATUS:WIFI_OK:");
+    Serial.println(WiFi.localIP());
+    reconectarMQTT();
+    if (mqttClient.connected()) {
+      Serial.println("STATUS:MQTT_OK");
+    }
+  } else {
+    Serial.println("STATUS:WIFI_FAIL");
+  }
 }
 
 // =================================================================

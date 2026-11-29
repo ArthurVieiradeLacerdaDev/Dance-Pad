@@ -580,15 +580,69 @@ $('esp-save-usb-btn')?.addEventListener('click', async () => {
 
   try {
     $('esp-config-status').textContent = '🔌 Selecione a porta COM do ESP32 na janela do navegador...';
+    $('esp-config-status').style.color = '#38bdf8';
     const port = await navigator.serial.requestPort();
     await port.open({ baudRate: 115200 });
+
     const encoder = new TextEncoder();
     const writer = port.writable.getWriter();
     await writer.write(encoder.encode(payload));
     writer.releaseLock();
-    await port.close();
-    $('esp-config-status').textContent = '✅ Configuração gravada com sucesso na Flash do ESP32!';
-    toast('ESP32 configurado e salvo na Flash!');
+
+    $('esp-config-status').textContent = `💾 Gravado na Flash! ESP32 conectando à rede "${ssid}"...`;
+    $('esp-config-status').style.color = '#f59e0b';
+
+    // Lê a resposta do ESP32 em tempo real para mostrar na tela se conectou ou falhou
+    const textDecoder = new TextDecoderStream();
+    const readableStreamClosed = port.readable.pipeTo(textDecoder.writable);
+    const reader = textDecoder.readable.getReader();
+
+    let buffer = '';
+    const timeout = Date.now() + 20000; // 20s de limite
+
+    try {
+      while (Date.now() < timeout) {
+        const readPromise = reader.read();
+        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500));
+        let readResult;
+        try {
+          readResult = await Promise.race([readPromise, timeoutPromise]);
+        } catch {
+          continue;
+        }
+
+        const { value, done } = readResult;
+        if (done) break;
+        if (value) {
+          buffer += value;
+          if (buffer.includes('STATUS:WIFI_CONNECTING') || buffer.includes('[Wi-Fi] Conectando')) {
+            $('esp-config-status').textContent = `🔄 ESP32 conectando ao Wi-Fi "${ssid}"...`;
+            $('esp-config-status').style.color = '#f59e0b';
+          }
+          if (buffer.includes('STATUS:WIFI_OK:') || buffer.includes('CONECTADO COM SUCESSO')) {
+            const ipMatch = buffer.match(/STATUS:WIFI_OK:([0-9.]+)/) || buffer.match(/IP obtido pelo ESP32: ([0-9.]+)/);
+            const ip = ipMatch ? ipMatch[1] : '';
+            $('esp-config-status').textContent = `✅ Wi-Fi Conectado com sucesso! IP do ESP32: ${ip || 'OK'}`;
+            $('esp-config-status').style.color = '#22c55e';
+            updateEspHardwareUI(true, { ip });
+            toast(`✅ ESP32 Conectado ao Wi-Fi! IP: ${ip || 'OK'}`);
+            break;
+          }
+          if (buffer.includes('STATUS:WIFI_FAIL') || buffer.includes('FALHA NA CONEXÃO')) {
+            $('esp-config-status').textContent = `❌ Falha ao conectar ao Wi-Fi "${ssid}". Verifique a senha ou use rede 2.4GHz!`;
+            $('esp-config-status').style.color = '#ef4444';
+            toast(`❌ Falha no Wi-Fi do ESP32`);
+            break;
+          }
+        }
+      }
+    } finally {
+      try {
+        await reader.cancel();
+        await readableStreamClosed.catch(() => {});
+        await port.close();
+      } catch {}
+    }
   } catch (err) {
     if (err.name === 'NotFoundError') {
       $('esp-config-status').textContent = 'Nenhuma porta selecionada.';
