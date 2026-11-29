@@ -16,13 +16,16 @@ String topic_passos  = "str/ddr/passos";
 bool wifiConectando  = false;
 
 // Pinagem oficial:
-#define PIN_UP     15  // D15 -> Cima
-#define PIN_DOWN   18  // D18 -> Baixo
-#define PIN_RIGHT   4  // D4  -> Direita
-#define PIN_LEFT    5  // D5  -> Esquerda
+#define PIN_UP     15  // D15 -> Seta Cima
+#define PIN_DOWN   18  // D18 -> Seta Baixo
+#define PIN_RIGHT   4  // D4  -> Seta Direita
+#define PIN_LEFT    5  // D5  -> Seta Esquerda
 
-// Pino de LED para teste visual (D19)
-#define PIN_LED    19  // D19 -> LED externo (ou teste)
+// Pinos dos LEDs de cada seta:
+#define LED_UP     19  // D19 -> LED Cima
+#define LED_DOWN   22  // D22 -> LED Baixo
+#define LED_RIGHT  21  // D21 -> LED Direita
+#define LED_LEFT   23  // D23 -> LED Esquerda
 
 // =================================================================
 // 2. ESTRUTURAS DO FREERTOS (REGRAS DO PROF. EVILASIO)
@@ -46,9 +49,12 @@ void IRAM_ATTR isrGenerica(DirecaoSeta dir, uint8_t pino) {
   if (agora - ultimoClique[dir] > 140) {
     if (digitalRead(pino) == LOW) {
       ultimoClique[dir] = agora;
-      if (dir == SETA_UP) {
-        digitalWrite(PIN_LED, HIGH); // Acende EXCLUSIVAMENTE quando for a seta de CIMA!
-      }
+      // Acende o LED da respectiva seta imediatamente:
+      if (dir == SETA_UP)    digitalWrite(LED_UP, HIGH);
+      if (dir == SETA_DOWN)  digitalWrite(LED_DOWN, HIGH);
+      if (dir == SETA_LEFT)  digitalWrite(LED_LEFT, HIGH);
+      if (dir == SETA_RIGHT) digitalWrite(LED_RIGHT, HIGH);
+
       EventoPasso_t ev = { dir, agora };
       BaseType_t xHigherPriorityTaskWoken = pdFALSE;
       xQueueSendFromISR(filaPassos, &ev, &xHigherPriorityTaskWoken);
@@ -249,9 +255,11 @@ void setup() {
   pinMode(PIN_LEFT, INPUT_PULLUP);
   pinMode(PIN_RIGHT, INPUT_PULLUP);
 
-  // Configura o pino 19 como saída para o LED
-  pinMode(PIN_LED, OUTPUT);
-  digitalWrite(PIN_LED, LOW);
+  // Configura os 4 pinos dos LEDs como saída e inicia todos apagados
+  pinMode(LED_UP, OUTPUT);    digitalWrite(LED_UP, LOW);
+  pinMode(LED_DOWN, OUTPUT);  digitalWrite(LED_DOWN, LOW);
+  pinMode(LED_LEFT, OUTPUT);  digitalWrite(LED_LEFT, LOW);
+  pinMode(LED_RIGHT, OUTPUT); digitalWrite(LED_RIGHT, LOW);
 
   attachInterrupt(digitalPinToInterrupt(PIN_UP), isrUp, FALLING);
   attachInterrupt(digitalPinToInterrupt(PIN_DOWN), isrDown, FALLING);
@@ -292,13 +300,12 @@ void loop() {
     processarConfigSerial(linha);
   }
 
-  // O LED no pino 19 fica LIGADO EXCLUSIVAMENTE para a seta de CIMA (PIN_UP)
-  // No momento que você solta o botão de cima, ele apaga na hora!
-  if (digitalRead(PIN_UP) == LOW) {
-    digitalWrite(PIN_LED, HIGH);
-  } else {
-    digitalWrite(PIN_LED, LOW);
-  }
+  // Cada LED fica LIGADO enquanto a sua respectiva seta estiver apertada (LOW)
+  // No milissegundo em que você solta o botão, o LED apaga na hora!
+  digitalWrite(LED_UP,    (digitalRead(PIN_UP)    == LOW) ? HIGH : LOW);
+  digitalWrite(LED_DOWN,  (digitalRead(PIN_DOWN)  == LOW) ? HIGH : LOW);
+  digitalWrite(LED_LEFT,  (digitalRead(PIN_LEFT)  == LOW) ? HIGH : LOW);
+  digitalWrite(LED_RIGHT, (digitalRead(PIN_RIGHT) == LOW) ? HIGH : LOW);
 
   vTaskDelay(pdMS_TO_TICKS(10));
 }
