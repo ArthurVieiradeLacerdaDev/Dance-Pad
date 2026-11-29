@@ -172,10 +172,51 @@
       <input type="text" id="mqtt-cmd-topic-input" value="str/ddr/comando">
     </div>
 
-    <div class="modal-actions">
+    <div class="modal-actions" style="margin-bottom: 16px;">
       <button id="mqtt-disconnect-btn" class="button secondary">Desconectar</button>
       <button id="mqtt-connect-btn" class="button primary">Conectar</button>
       <button id="mqtt-close-btn" class="text-button">Fechar</button>
+    </div>
+
+    <hr style="border: none; border-top: 1px solid rgba(255,255,255,0.1); margin: 16px 0;">
+
+    <div class="esp-config-section">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+        <h4 style="margin: 0; font-size: 14px; color: #60a5fa;">⚡ Configuração Dinâmica do ESP32</h4>
+        <span style="font-size: 10px; background: rgba(59,130,246,0.15); color: #93c5fd; padding: 2px 6px; border-radius: 4px;">Zero Código</span>
+      </div>
+      <p style="font-size: 11px; margin-top: 0; margin-bottom: 12px; color: #94a3b8;">
+        Grave a rede Wi-Fi e o Broker direto na memória Flash do ESP32 via USB sem abrir o Arduino IDE!
+      </p>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;">
+        <div class="form-group" style="margin-bottom: 0;">
+          <label for="esp-wifi-ssid" style="font-size: 11px;">Wi-Fi (SSID)</label>
+          <input type="text" id="esp-wifi-ssid" placeholder="Ex: Aj ou MinhaCasa" style="font-size: 12px; padding: 6px;">
+        </div>
+        <div class="form-group" style="margin-bottom: 0;">
+          <label for="esp-wifi-pass" style="font-size: 11px;">Senha do Wi-Fi</label>
+          <input type="password" id="esp-wifi-pass" placeholder="Senha do Wi-Fi" style="font-size: 12px; padding: 6px;">
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px;">
+        <div class="form-group" style="margin-bottom: 0;">
+          <label for="esp-broker-ip" style="font-size: 11px;">IP do Broker MQTT</label>
+          <input type="text" id="esp-broker-ip" placeholder="10.16.170.18 ou broker.hivemq.com" style="font-size: 12px; padding: 6px;">
+        </div>
+        <div class="form-group" style="margin-bottom: 0;">
+          <label for="esp-topic" style="font-size: 11px;">Tópico Oficial</label>
+          <input type="text" id="esp-topic" value="str/ddr/passos" style="font-size: 12px; padding: 6px;">
+        </div>
+      </div>
+
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+        <button type="button" id="esp-detect-ip-btn" class="button secondary" style="font-size: 11px; padding: 5px 9px;">🔍 Detectar Meu IP</button>
+        <button type="button" id="esp-save-usb-btn" class="button primary" style="font-size: 11px; padding: 5px 12px; background: #2563eb;">🔌 Gravar no ESP32 via USB</button>
+        <button type="button" id="esp-copy-cmd-btn" class="button secondary" style="font-size: 11px; padding: 5px 9px;">📋 Copiar Comando</button>
+      </div>
+      <div id="esp-config-status" style="font-size: 11px; margin-top: 8px; min-height: 16px; color: #38bdf8;"></div>
     </div>
   </dialog>
   <input id="audio-import" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac" hidden>

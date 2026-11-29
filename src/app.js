@@ -420,10 +420,33 @@ $('player-name-input').value = getSavedPlayerName();
 $('player-name-input').addEventListener('change', e => savePlayerName(e.target.value));
 
 // Modal MQTT
-function openMqttModal() {
+async function openMqttModal() {
   $('mqtt-url-input').value = mqttConfig.url;
   $('mqtt-topic-input').value = mqttConfig.topic;
   $('mqtt-cmd-topic-input').value = mqttConfig.cmdTopic;
+
+  // Carrega configurações salvas do ESP32
+  try {
+    const savedEsp = localStorage.getItem('evil-dance-esp-config');
+    if (savedEsp) {
+      const parsed = JSON.parse(savedEsp);
+      if (parsed.ssid) $('esp-wifi-ssid').value = parsed.ssid;
+      if (parsed.broker) $('esp-broker-ip').value = parsed.broker;
+      if (parsed.topic) $('esp-topic').value = parsed.topic;
+    }
+  } catch {}
+
+  // Auto-detecta IP local do servidor
+  try {
+    const res = await fetch('/api/info');
+    if (res.ok) {
+      const data = await res.json();
+      if (data.localIp && !$('esp-broker-ip').value) {
+        $('esp-broker-ip').value = data.localIp;
+      }
+    }
+  } catch {}
+
   const modal = $('mqtt-modal');
   try {
     if (!modal.open) modal.showModal();
@@ -437,9 +460,95 @@ $('connection-indicator').addEventListener('click', openMqttModal);
 
 $('mqtt-preset-hivemq')?.addEventListener('click', () => {
   $('mqtt-url-input').value = 'wss://broker.hivemq.com:8884/mqtt';
+  $('esp-broker-ip').value = 'broker.hivemq.com';
 });
-$('mqtt-preset-local')?.addEventListener('click', () => {
+$('mqtt-preset-local')?.addEventListener('click', async () => {
   $('mqtt-url-input').value = 'ws://localhost:9001';
+  try {
+    const res = await fetch('/api/info');
+    if (res.ok) {
+      const data = await res.json();
+      if (data.localIp) $('esp-broker-ip').value = data.localIp;
+    }
+  } catch {}
+});
+
+// Botão Detectar Meu IP
+$('esp-detect-ip-btn')?.addEventListener('click', async () => {
+  try {
+    $('esp-config-status').textContent = '🔍 Detectando IP da máquina...';
+    const res = await fetch('/api/info');
+    if (res.ok) {
+      const data = await res.json();
+      if (data.localIp) {
+        $('esp-broker-ip').value = data.localIp;
+        $('esp-config-status').textContent = `IP detectado: ${data.localIp} (Porta 1883)`;
+        toast(`IP detectado: ${data.localIp}`);
+      }
+    }
+  } catch {
+    $('esp-config-status').textContent = 'Não foi possível detectar o IP automaticamente.';
+  }
+});
+
+// Botão Copiar Comando Serial
+$('esp-copy-cmd-btn')?.addEventListener('click', () => {
+  const ssid = $('esp-wifi-ssid').value.trim();
+  const pass = $('esp-wifi-pass').value.trim();
+  const broker = $('esp-broker-ip').value.trim() || '127.0.0.1';
+  const topic = $('esp-topic').value.trim() || 'str/ddr/passos';
+  const payload = `CFG:{"ssid":"${ssid}","pass":"${pass}","broker":"${broker}","topic":"${topic}"}`;
+  navigator.clipboard.writeText(payload).then(() => {
+    $('esp-config-status').textContent = '📋 Comando copiado! Cole no Serial Monitor do Arduino IDE e dê Enter.';
+    toast('Comando serial copiado!');
+  }).catch(() => {
+    prompt('Copie o comando para colar no Serial Monitor:', payload);
+  });
+});
+
+// Botão Gravar no ESP32 via Web Serial USB
+$('esp-save-usb-btn')?.addEventListener('click', async () => {
+  const ssid = $('esp-wifi-ssid').value.trim();
+  const pass = $('esp-wifi-pass').value.trim();
+  const broker = $('esp-broker-ip').value.trim() || '127.0.0.1';
+  const topic = $('esp-topic').value.trim() || 'str/ddr/passos';
+
+  if (!ssid) {
+    alert('Por favor, informe o nome da rede Wi-Fi (SSID).');
+    $('esp-wifi-ssid').focus();
+    return;
+  }
+
+  try {
+    localStorage.setItem('evil-dance-esp-config', JSON.stringify({ ssid, broker, topic }));
+  } catch {}
+
+  const payload = `CFG:{"ssid":"${ssid}","pass":"${pass}","broker":"${broker}","topic":"${topic}"}\n`;
+
+  if (!('serial' in navigator)) {
+    navigator.clipboard.writeText(payload);
+    $('esp-config-status').textContent = '⚠️ Web Serial não suportado neste navegador. Comando copiado! Cole no Serial Monitor.';
+    return;
+  }
+
+  try {
+    $('esp-config-status').textContent = '🔌 Selecione a porta COM do ESP32 na janela do navegador...';
+    const port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200 });
+    const encoder = new TextEncoder();
+    const writer = port.writable.getWriter();
+    await writer.write(encoder.encode(payload));
+    writer.releaseLock();
+    await port.close();
+    $('esp-config-status').textContent = '✅ Configuração gravada com sucesso na Flash do ESP32!';
+    toast('ESP32 configurado e salvo na Flash!');
+  } catch (err) {
+    if (err.name === 'NotFoundError') {
+      $('esp-config-status').textContent = 'Nenhuma porta selecionada.';
+    } else {
+      $('esp-config-status').textContent = 'Erro ao enviar via USB: ' + (err.message || err);
+    }
+  }
 });
 
 $('mqtt-close-btn').addEventListener('click', () => $('mqtt-modal').close());

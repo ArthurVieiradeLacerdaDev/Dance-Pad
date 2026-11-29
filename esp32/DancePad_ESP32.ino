@@ -1,21 +1,20 @@
 #include <WiFi.h>
 #include <PubSubClient.h>
+#include <Preferences.h>
 
 // =================================================================
-// 1. CONFIGURAÇÕES DE REDE E PINOS
+// 1. CONFIGURAÇÕES 100% DINÂMICAS (MEMÓRIA FLASH NVS)
 // =================================================================
-const char* WIFI_SSID     = "PET-Visitante";       // Nome do seu Wi-Fi / Roteador / Hotspot
-const char* WIFI_PASSWORD = "DEUMANOVE";     // Senha do Wi-Fi
+// ZERO valores fixos no código! Tudo vem exclusivamente do site Web.
+Preferences prefs;
 
-// Broker MQTT (Mosquitto Local no IP do notebook)
-const char* MQTT_BROKER   = "10.0.10.186"; // IP local do seu notebook
-const int   MQTT_PORT     = 1883;
+String wifi_ssid     = "";
+String wifi_password = "";
+String mqtt_broker   = "";
+int    mqtt_port     = 1883;
+String topic_passos  = "str/ddr/passos";
 
-// Tópicos oficiais
-const char* TOPIC_PASSOS  = "str/ddr/artur/passos";
-const char* TOPIC_LEGACY  = "str/ddr/passos";
-
-// Pinagem definida por você:
+// Pinagem oficial:
 #define PIN_UP     15  // D15 -> Cima
 #define PIN_DOWN   18  // D18 -> Baixo
 #define PIN_RIGHT   4  // D4  -> Direita
@@ -31,13 +30,8 @@ typedef struct {
   uint32_t    timestamp;
 } EventoPasso_t;
 
-// Fila para isolamento de tarefas (Sem variáveis globais soltas!)
 QueueHandle_t filaPassos = NULL;
-
-// Controle de debounce na ISR (120ms para papel alumínio)
 volatile uint32_t ultimoClique[4] = {0, 0, 0, 0};
-
-// Nomes para o payload JSON
 const char* NOMES_SETAS[] = { "UP", "DOWN", "LEFT", "RIGHT" };
 
 // =================================================================
@@ -46,10 +40,6 @@ const char* NOMES_SETAS[] = { "UP", "DOWN", "LEFT", "RIGHT" };
 void IRAM_ATTR isrGenerica(DirecaoSeta dir, uint8_t pino) {
   uint32_t agora = xTaskGetTickCountFromISR() * portTICK_PERIOD_MS;
   if (agora - ultimoClique[dir] > 140) {
-    // FILTRAGEM DE RUÍDO / CROSSTALK:
-    // O ruído capacitivo do fio vizinho no cabo dura microssegundos.
-    // Uma pisada humana real mantém o pino em LOW (GND) por mais de 50ms.
-    // Confirmamos se o pino está REALMENTE em nível LOW antes de registrar o passo:
     if (digitalRead(pino) == LOW) {
       ultimoClique[dir] = agora;
       EventoPasso_t ev = { dir, agora };
@@ -73,17 +63,52 @@ void IRAM_ATTR isrRight() { isrGenerica(SETA_RIGHT, PIN_RIGHT); }
 WiFiClient espClient;
 PubSubClient mqttClient(espClient);
 
+void conectarWiFi() {
+  if (wifi_ssid.length() == 0) return;
+
+  Serial.print("[Wi-Fi] Conectando à rede: ");
+  Serial.println(wifi_ssid);
+  WiFi.disconnect();
+  delay(100);
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(wifi_ssid.c_str(), wifi_password.c_str());
+
+  int tentativas = 0;
+  while (WiFi.status() != WL_CONNECTED && tentativas < 25) {
+    delay(400);
+    Serial.print(".");
+    tentativas++;
+  }
+
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.println("\n[Wi-Fi] Conectado com sucesso!");
+    Serial.print("[Wi-Fi] IP do ESP32: ");
+    Serial.println(WiFi.localIP());
+  } else {
+    Serial.println("\n[Wi-Fi] Não foi possível conectar. Ajuste os dados no formulário do site Web!");
+  }
+}
+
 void reconectarMQTT() {
+  if (wifi_ssid.length() == 0 || mqtt_broker.length() == 0) return;
+
+  if (WiFi.status() != WL_CONNECTED) {
+    conectarWiFi();
+    return;
+  }
   while (!mqttClient.connected()) {
-    String clientId = "ESP32-DancePad-" + String(random(0xffff), HEX);
-    Serial.print("Conectando ao Mosquitto...");
+    String clientId = "ESP32-DDR-" + String(random(0xffff), HEX);
+    Serial.print("[MQTT] Conectando ao Broker (");
+    Serial.print(mqtt_broker);
+    Serial.print(")... ");
     if (mqttClient.connect(clientId.c_str())) {
-      Serial.println(" CONECTADO COM SUCESSO!");
+      Serial.println("CONECTADO COM SUCESSO!");
     } else {
-      Serial.print(" Falhou, rc=");
+      Serial.print("Falhou (rc=");
       Serial.print(mqttClient.state());
-      Serial.println(". Tentando em 1s...");
-      vTaskDelay(pdMS_TO_TICKS(1000));
+      Serial.println("). Tentando em 1.5s...");
+      vTaskDelay(pdMS_TO_TICKS(1500));
+      break;
     }
   }
 }
@@ -93,74 +118,140 @@ void TaskMQTT(void* pvParameters) {
   char payload[64];
 
   for (;;) {
-    // Mantém a conexão sempre ativa (ping vivo no broker)
+    // Se ainda não tiver configuração salva, fica dormindo esperando o formulário do site
+    if (wifi_ssid.length() == 0 || mqtt_broker.length() == 0) {
+      vTaskDelay(pdMS_TO_TICKS(500));
+      continue;
+    }
+
     if (!mqttClient.connected()) {
       reconectarMQTT();
     }
     mqttClient.loop();
 
-    // Processa a fila de passos: se pisar, envia na mesma hora (latência 0ms)
-    // Se ninguém pisar, acorda a cada 30ms para manter o ping do MQTT ativo
     if (xQueueReceive(filaPassos, &evento, pdMS_TO_TICKS(30)) == pdTRUE) {
       snprintf(payload, sizeof(payload), "{\"seta\":\"%s\",\"ts\":%lu}",
                NOMES_SETAS[evento.direcao], evento.timestamp);
 
-      Serial.print("👟 Pisada no pino! Enviando MQTT: ");
+      Serial.println("----------------------------------------------");
+      Serial.print("🎯 Seta: ");
+      Serial.print(NOMES_SETAS[evento.direcao]);
+      Serial.print(" | Payload: ");
       Serial.println(payload);
+      Serial.println("----------------------------------------------");
 
-      mqttClient.publish(TOPIC_PASSOS, payload);
-      mqttClient.publish(TOPIC_LEGACY, payload);
+      mqttClient.publish(topic_passos.c_str(), payload);
     }
   }
 }
 
 // =================================================================
-// 5. SETUP E INICIALIZAÇÃO
+// 5. PROCESSADOR DE CONFIGURAÇÃO DINÂMICA (VIA WEB SERIAL USB)
+// =================================================================
+String extrairCampo(String json, String chave) {
+  String busca = "\"" + chave + "\":\"";
+  int inicio = json.indexOf(busca);
+  if (inicio == -1) return "";
+  inicio += busca.length();
+  int fim = json.indexOf("\"", inicio);
+  if (fim == -1) return "";
+  return json.substring(inicio, fim);
+}
+
+void processarConfigSerial(String linha) {
+  linha.trim();
+  if (!linha.startsWith("CFG:")) return;
+  String json = linha.substring(4);
+  Serial.println("\n⚙️ [CONFIG] Recebida nova configuração do Site Web!");
+
+  String novoSsid   = extrairCampo(json, "ssid");
+  String novaPass   = extrairCampo(json, "pass");
+  String novoBroker = extrairCampo(json, "broker");
+  String novoTopic  = extrairCampo(json, "topic");
+
+  if (novoSsid.length() > 0) wifi_ssid = novoSsid;
+  if (novaPass.length() > 0) wifi_password = novaPass;
+  if (novoBroker.length() > 0) mqtt_broker = novoBroker;
+  if (novoTopic.length() > 0) topic_passos = novoTopic;
+
+  // Grava permanentemente na memória Flash NVS
+  prefs.begin("dancepad", false);
+  prefs.putString("ssid", wifi_ssid);
+  prefs.putString("pass", wifi_password);
+  prefs.putString("broker", mqtt_broker);
+  prefs.putString("topic", topic_passos);
+  prefs.end();
+
+  Serial.println("💾 [FLASH] Salvo com sucesso na memória interna do ESP32:");
+  Serial.print("   - Wi-Fi SSID : "); Serial.println(wifi_ssid);
+  Serial.print("   - Broker MQTT: "); Serial.println(mqtt_broker);
+  Serial.print("   - Tópico     : "); Serial.println(topic_passos);
+
+  // Aplica e conecta imediatamente
+  mqttClient.disconnect();
+  mqttClient.setServer(mqtt_broker.c_str(), mqtt_port);
+  conectarWiFi();
+  reconectarMQTT();
+}
+
+// =================================================================
+// 6. SETUP E INICIALIZAÇÃO
 // =================================================================
 void setup() {
   Serial.begin(115200);
+  delay(1000);
+  Serial.println("\n🎮 INICIANDO DANCE-PAD ARCADE (100% Dinâmico via Web)");
 
-  // 1. Configura os 4 pinos com Pull-up interno (sem resistores na protoboard!)
+  // Lê o que estiver salvo na memória Flash permanente
+  prefs.begin("dancepad", true);
+  wifi_ssid     = prefs.getString("ssid", "");
+  wifi_password = prefs.getString("pass", "");
+  mqtt_broker   = prefs.getString("broker", "");
+  topic_passos  = prefs.getString("topic", "str/ddr/passos");
+  prefs.end();
+
   pinMode(PIN_UP, INPUT_PULLUP);
   pinMode(PIN_DOWN, INPUT_PULLUP);
   pinMode(PIN_LEFT, INPUT_PULLUP);
   pinMode(PIN_RIGHT, INPUT_PULLUP);
 
-  // 2. Anexa as interrupções de hardware na borda de descida (quando encosta no GND)
   attachInterrupt(digitalPinToInterrupt(PIN_UP), isrUp, FALLING);
   attachInterrupt(digitalPinToInterrupt(PIN_DOWN), isrDown, FALLING);
   attachInterrupt(digitalPinToInterrupt(PIN_LEFT), isrLeft, FALLING);
   attachInterrupt(digitalPinToInterrupt(PIN_RIGHT), isrRight, FALLING);
 
-  // 3. Cria a Fila do FreeRTOS para até 16 passos pendentes
   filaPassos = xQueueCreate(16, sizeof(EventoPasso_t));
 
-  // 4. Conecta no Wi-Fi
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(300);
-  }
-
-  // 5. Configura Broker MQTT
-  mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
-  reconectarMQTT();
-
-  // 6. Cria a Tarefa FreeRTOS no Core 1
+  // Cria a Tarefa FreeRTOS no Core 1
   xTaskCreatePinnedToCore(
     TaskMQTT,
     "TaskMQTT",
     4096,
     NULL,
-    2, // Prioridade da tarefa
+    2,
     NULL,
-    1  // Core 1 do ESP32
+    1
   );
-  
-  Serial.println(">>> Sistema FreeRTOS pronto! Pise nas setas... <<<");
+
+  // Se não tiver nada salvo na Flash ainda:
+  if (wifi_ssid.length() == 0 || mqtt_broker.length() == 0) {
+    Serial.println("\n⚠️ [MEMÓRIA LIMPA - AGUARDANDO CONFIGURAÇÃO]");
+    Serial.println("Nenhuma rede cadastrada. Abra o site http://localhost:4173 e envie os dados pelo formulário!");
+  } else {
+    Serial.println("📋 Configurações carregadas da memória Flash:");
+    Serial.print("   - Wi-Fi : "); Serial.println(wifi_ssid);
+    Serial.print("   - Broker: "); Serial.println(mqtt_broker);
+    Serial.print("   - Tópico: "); Serial.println(topic_passos);
+    mqttClient.setServer(mqtt_broker.c_str(), mqtt_port);
+    conectarWiFi();
+  }
 }
 
 void loop() {
-  // O loop fica livre graças ao FreeRTOS!
-  vTaskDelay(pdMS_TO_TICKS(1000));
+  // Escuta comandos vindos do Site Web via USB
+  if (Serial.available()) {
+    String linha = Serial.readStringUntil('\n');
+    processarConfigSerial(linha);
+  }
+  vTaskDelay(pdMS_TO_TICKS(50));
 }
