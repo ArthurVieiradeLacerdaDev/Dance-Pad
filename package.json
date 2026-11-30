@@ -1,6 +1,6 @@
 {
   "name": "evil-dance",
-  "version": "2.0.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Dance pad brasileiro com geração automática de fases, Web Audio e teclado.",
