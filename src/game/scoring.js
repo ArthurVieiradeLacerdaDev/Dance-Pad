@@ -1,4 +1,4 @@
-export const HIT_WINDOWS = { perfect: .065, good: .12, ok: .18 };
+export const HIT_WINDOWS = { perfect: .13, good: .22, ok: .28 };
 export function judgeTiming(delta) {
   const distance = Math.abs(delta);
   return distance <= HIT_WINDOWS.perfect + 1e-9 ? 'perfect' : distance <= HIT_WINDOWS.good + 1e-9 ? 'good' : distance <= HIT_WINDOWS.ok + 1e-9 ? 'ok' : null;

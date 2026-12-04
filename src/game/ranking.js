@@ -1,6 +1,21 @@
 export const STORAGE_KEY = 'evil-dance-leaderboard';
 export const PLAYER_KEY = 'evil-dance-player-name';
-export const COMPETITION_TRACK_ID = 'ai-se-eu'; // Faixa oficial do desafio do bombom
+export const COMPETITION_TRACK_KEY = 'evil-dance-competition-track';
+export const COMPETITION_TRACK_ID = 'nao-quero-dinheiro'; // Faixa padrão do modo competição
+
+export function getCompetitionTrackId() {
+  try {
+    return localStorage.getItem(COMPETITION_TRACK_KEY) || COMPETITION_TRACK_ID;
+  } catch {
+    return COMPETITION_TRACK_ID;
+  }
+}
+
+export function setCompetitionTrackId(trackId) {
+  try {
+    if (trackId) localStorage.setItem(COMPETITION_TRACK_KEY, String(trackId));
+  } catch {}
+}
 
 export const BOMBOM_TARGET_STAGE = 2; // Quem passar da Fase 2 (Mediana) ganha bombom
 export const BOMBOM_MIN_SCORE = 25000; // Pontuação mínima de segurança na fase mediana
@@ -37,7 +52,7 @@ export function saveLeaderboard(list) {
 }
 
 export function addLeaderboardEntry({ name, score, accuracy, bestCombo, stageReached, wonBombom, mode, trackTitle }) {
-  const cleanName = (name || '').trim().slice(0, 20) || 'Dançarino Anônimo';
+  const cleanName = (name || '').trim().slice(0, 20) || 'Jogador';
   const entry = {
     id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
     name: cleanName,

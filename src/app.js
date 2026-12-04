@@ -6,11 +6,13 @@ import { MqttClient } from './input/mqtt-client.js';
 import { Game, formatTime } from './game/game.js';
 import {
   getSavedPlayerName, savePlayerName, loadLeaderboard, addLeaderboardEntry, clearLeaderboard,
-  COMPETITION_TRACK_ID
+  getCompetitionTrackId, setCompetitionTrackId
 } from './game/ranking.js';
 
 const $ = id => document.getElementById(id);
-let selected = tracks[0], filter = 'demo', difficulty = 'easy', game = null;
+let competitionTrackId = getCompetitionTrackId();
+let selected = tracks.find(t => t.id === competitionTrackId) || tracks[0];
+let filter = 'local', difficulty = 'easy', game = null;
 let gameMode = 'competition'; // 'competition' | 'free'
 let prepared = null, chart = null, preview = null, previewGain = null, previewTimer = null, busy = false;
 let selectionVersion = 0, importTarget = null;
@@ -18,16 +20,14 @@ const escapeHTML = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&
 
 const hints = {
   easy: 'Uma seta por vez, com espaço para respirar.',
-  normal: 'Mais passos, seguindo a pulsação principal.',
-  hard: 'Ataques extras e setas mais próximas. Sem passos simultâneos.',
-  progressive: '3 Fases Progressivas! Fase 1 (Aquecimento) → Fase 2 (🍬 Mediana / Bombom) → Fase 3 (🏆 Drop Insano)'
+  normal: 'Ritmo constante, acompanhando a batida principal.',
+  hard: 'Ritmo acelerado com ataques extras. Sem passos simultâneos.',
+  progressive: '3 estágios progressivos: Aquecimento → Ritmo → Sprint Final.'
 };
 
 const descriptions = {
-  demo: 'Três instrumentais originais para testar agora. Sem precisar baixar nada.',
-  local: 'Os três áudios da equipe, agora com fases geradas automaticamente.',
-  recommended: 'Sugestões para o público da feira. Selecione e carregue o arquivo de áudio para jogar.',
-  imported: 'Seus áudios ficam nesta sessão do navegador. Exporte a fase para guardar o mapa.'
+  local: 'Músicas salvas prontas para jogar — ou arraste qualquer MP3/WAV para cá para importar.',
+  imported: 'Suas músicas importadas nesta sessão. Você também pode arrastar arquivos MP3/WAV/OGG direto para esta lista.'
 };
 
 function toast(message) {
@@ -64,7 +64,7 @@ function updateConnectionUI(state, detail = '') {
   const text = $('connection-text');
   dot.className = `status-dot ${state}`;
   if (state === 'connected') {
-    text.textContent = 'Tapete MQTT';
+    text.textContent = 'Controlador MQTT';
     dot.title = `Conectado ao broker: ${detail}`;
   } else if (state === 'connecting') {
     text.textContent = 'Conectando…';
@@ -124,7 +124,7 @@ mqttClient.addEventListener('message', ({ detail }) => {
       const isOnline = data.status === 'online';
       updateEspHardwareUI(isOnline, data);
       if (isOnline) {
-        toast(`🎮 Tapete ESP32 Online! (IP: ${data.ip || 'OK'})`);
+        toast(`🎮 Controlador ESP32 Online! (IP: ${data.ip || 'OK'})`);
       }
     } catch {}
     return;
@@ -150,7 +150,7 @@ mqttClient.addEventListener('message', ({ detail }) => {
 
     // Se estiver fora de partida, exibe aviso visual imediato na tela para teste
     if (!game || game.state !== 'playing') {
-      toast(`👟 Pisada recebida do broker: ${parsedDir.toUpperCase()} (Conexão OK!)`);
+      toast(`⚡ Comando recebido do ESP32: ${parsedDir.toUpperCase()} (Conexão OK!)`);
     }
   }
 });
@@ -167,31 +167,78 @@ setTimeout(() => {
 // -------------------------------------------------------------
 function renderLeaderboard() {
   const tbody = $('leaderboard-body');
+  const firstSlot = $('leaderboard-first-slot');
+  const runners = $('leaderboard-runners');
   if (!tbody) return;
   tbody.replaceChildren();
-  const list = loadLeaderboard();
+  const list = loadLeaderboard().filter(entry => !entry.mode || entry.mode === 'competition');
+
+  if (firstSlot) {
+    firstSlot.replaceChildren();
+    if (list.length >= 1) {
+      const first = list[0];
+      firstSlot.hidden = false;
+      const card = document.createElement('div');
+      card.className = 'podium-card podium-1';
+      card.innerHTML = `
+        <span class="podium-rank">🥇 1º LUGAR · LÍDER DA FEIRA</span>
+        <strong class="podium-name">${escapeHTML(first.name)}</strong>
+        <span class="podium-score">${first.score.toLocaleString('pt-BR')} pts</span>
+        <span class="podium-meta">${first.accuracy}% precisão · Combo ${first.bestCombo}×</span>
+      `;
+      firstSlot.append(card);
+    } else {
+      firstSlot.hidden = true;
+    }
+  }
+
+  if (runners) {
+    runners.replaceChildren();
+    if (list.length >= 2) {
+      runners.hidden = false;
+      const medals = ['🥈 2º LUGAR', '🥉 3º LUGAR'];
+      list.slice(1, 3).forEach((entry, idx) => {
+        const card = document.createElement('div');
+        card.className = `podium-card podium-${idx + 2}`;
+        card.innerHTML = `
+          <span class="podium-rank">${medals[idx]}</span>
+          <strong class="podium-name">${escapeHTML(entry.name)}</strong>
+          <span class="podium-score">${entry.score.toLocaleString('pt-BR')} pts</span>
+          <span class="podium-meta">${entry.accuracy}% precisão · Combo ${entry.bestCombo}×</span>
+        `;
+        runners.append(card);
+      });
+    } else {
+      runners.hidden = true;
+    }
+  }
+
+  const tableWrap = tbody.closest('table')?.parentElement;
 
   if (!list.length) {
+    if (tableWrap) tableWrap.hidden = false;
     const tr = document.createElement('tr');
-    tr.innerHTML = '<td colspan="7" class="muted" style="text-align:center; padding: 20px;">Nenhuma pontuação registrada ainda. Seja o primeiro a dançar!</td>';
+    tr.innerHTML = '<td colspan="5" class="muted" style="text-align:center; padding: 24px; font-size: 15px;">Nenhuma pontuação registrada ainda. Jogue o Modo Competição para entrar no placar!</td>';
     tbody.append(tr);
     return;
   }
 
-  list.forEach((entry, i) => {
+  const rest = list.slice(3);
+  if (!rest.length) {
+    if (tableWrap) tableWrap.hidden = true;
+    return;
+  }
+
+  if (tableWrap) tableWrap.hidden = false;
+  rest.forEach((entry, i) => {
+    const pos = i + 4;
     const tr = document.createElement('tr');
-    const rankClass = i === 0 ? 'rank-1' : i === 1 ? 'rank-2' : i === 2 ? 'rank-3' : '';
-    const rankIcon = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i + 1}º`;
-    const bombomHtml = entry.wonBombom ? '<span class="bombom-tag">🍬 Ganhou</span>' : '<span class="muted">—</span>';
-    
     tr.innerHTML = `
-      <td><span class="rank-badge ${rankClass}">${rankIcon}</span></td>
+      <td><span class="rank-badge">${pos}º</span></td>
       <td><strong>${escapeHTML(entry.name)}</strong></td>
-      <td class="muted">${escapeHTML(entry.trackTitle)} <small>(${entry.mode === 'competition' ? 'Desafio' : 'Livre'})</small></td>
-      <td><strong style="color:var(--lime);">${entry.score.toLocaleString('pt-BR')}</strong></td>
+      <td><strong style="color:#22e564;">${entry.score.toLocaleString('pt-BR')}</strong></td>
       <td>${entry.accuracy}%</td>
       <td>${entry.bestCombo}×</td>
-      <td>${bombomHtml}</td>
     `;
     tbody.append(tr);
   });
@@ -200,12 +247,21 @@ function renderLeaderboard() {
 // -------------------------------------------------------------
 // TRACKS & SELECTION
 // -------------------------------------------------------------
+function updateChallengeTrackButton() {
+  const btn = $('set-challenge-track-btn');
+  if (!btn) return;
+  const isOfficial = selected.id === competitionTrackId;
+  btn.textContent = isOfficial ? '🏆 Esta é a Música do Desafio' : '⭐ Definir como Música do Desafio';
+  btn.classList.toggle('is-official', isOfficial);
+}
+
 function renderTracks() {
   const list = $('song-list'); list.replaceChildren();
   const visible = tracks.filter(track => track.category === filter);
   if (!visible.length) {
-    const empty = document.createElement('p'); empty.className = 'empty-state';
-    empty.textContent = 'Seu próximo som pode estar aqui. Use “Importar áudio” para criar uma fase.'; list.append(empty);
+    const empty = document.createElement('div'); empty.className = 'empty-state';
+    empty.innerHTML = 'Nenhuma música importada ainda.<br><small>Clique em <strong>Importar música</strong> ou arraste um arquivo MP3/WAV/OGG para cá.</small>';
+    list.append(empty);
   }
   visible.forEach(track => {
     const row = document.createElement('div'); row.className = 'song-row';
@@ -213,20 +269,20 @@ function renderTracks() {
     button.setAttribute('aria-pressed', String(selected.id === track.id));
     button.setAttribute('aria-label', `Selecionar ${track.title}, ${track.artist}`);
     const title = escapeHTML(track.title), artist = escapeHTML(track.artist);
-    button.innerHTML = `<span class="song-art cover-${track.cover}" aria-hidden="true"><small>EVIL DANCE / BR</small><strong>${escapeHTML(track.short || track.title).replaceAll('\n', '<br>')}</strong></span><span class="song-info"><span class="tag">${escapeHTML(track.file ? 'Áudio carregado' : track.tag)}</span><h3>${title}</h3><p>${artist}</p><span class="song-meta"><span>${escapeHTML(track.genre)}</span><span>${track.bpm ? Math.round(track.bpm) + ' BPM' : 'BPM automático'}</span><span>${track.duration ? formatTime(track.duration) : track.category === 'recommended' && !track.file ? 'Carregar áudio' : 'Auto map'}</span></span></span><span class="song-state${selected.id === track.id ? ' check' : ''}" aria-hidden="true">${selected.id === track.id ? '✓' : '<svg><use href="#i-play"/></svg>'}</span>`;
+    const isChallenge = track.id === competitionTrackId;
+    const challengePill = isChallenge ? '<span class="challenge-pill">🏆 MÚSICA DO DESAFIO</span>' : '';
+    button.innerHTML = `<span class="song-art cover-${track.cover}" aria-hidden="true"><small>EVIL DANCE</small><strong>${escapeHTML(track.short || track.title).replaceAll('\n', '<br>')}</strong></span><span class="song-info"><span class="tag">${escapeHTML(track.file ? 'Áudio importado' : track.tag)}</span>${challengePill}<h3>${title}</h3><p>${artist}</p><span class="song-meta"><span>${escapeHTML(track.genre)}</span><span>${track.bpm ? Math.round(track.bpm) + ' BPM' : 'BPM automático'}</span><span>${track.duration ? formatTime(track.duration) : 'Auto map'}</span></span></span><span class="song-state${selected.id === track.id ? ' check' : ''}" aria-hidden="true">${selected.id === track.id ? '✓' : '<svg><use href="#i-play"/></svg>'}</span>`;
     button.addEventListener('click', () => {
       selectTrack(track);
       if (matchMedia('(max-width: 650px)').matches) $('setup-title').parentElement.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
     }); row.append(button);
-    if (track.reference) {
-      const link = document.createElement('a'); link.className = 'recommendation-link';
-      link.href = track.reference; link.target = '_blank'; link.rel = 'noopener noreferrer';
-      link.textContent = `${track.referenceLabel} ↗`; row.append(link);
-    }
     list.append(row);
   });
-  $('filter-description').textContent = descriptions[filter];
+  $('filter-description').textContent = descriptions[filter] || descriptions.local;
+  const savedCountEl = $('saved-count');
+  if (savedCountEl) savedCountEl.textContent = tracks.filter(track => track.category === 'local').length;
   $('import-count').textContent = tracks.filter(track => track.category === 'imported').length;
+  updateChallengeTrackButton();
 }
 
 function stopPreview() {
@@ -322,7 +378,7 @@ function showLibrary() {
 
 async function startGame() {
   stopPreview();
-  const playerName = $('player-name-input').value.trim() || 'Dançarino Anônimo';
+  const playerName = $('player-name-input').value.trim() || 'Jogador';
   savePlayerName(playerName);
 
   await withBusy(async () => {
@@ -356,7 +412,7 @@ function showResults(result) {
   $('result-grade').textContent = grade;
   $('result-title').textContent = result.accuracy >= 70 ? 'Você encontrou seu ritmo!' : 'Cada tentativa é um novo passo.';
   
-  const currentDiffLabel = gameMode === 'competition' ? 'Desafio do Bombom' : LEVELS[difficulty].label;
+  const currentDiffLabel = gameMode === 'competition' ? 'Modo Competição' : LEVELS[difficulty].label;
   $('result-song').textContent = `${selected.title} · ${currentDiffLabel}`;
   $('result-score').textContent = result.points.toLocaleString('pt-BR');
   $('result-accuracy').textContent = `${result.accuracy.toFixed(1)}%`; $('result-combo').textContent = `${result.bestCombo}×`;
@@ -366,24 +422,70 @@ function showResults(result) {
   $('result-summary').textContent = `Você acertou ${hits} de ${result.total} passos. ${advice}`;
   $('result-hits').textContent = `${result.perfect} perfeitos · ${result.good} muito bons · ${result.ok} quase · ${result.miss} perdidos · ${result.wrong} fora do tempo`;
 
-  // Banner do bombom
-  const bombomBanner = $('bombom-winner-banner');
-  if (bombomBanner) {
-    bombomBanner.hidden = !result.wonBombom;
-  }
+  // Salva no Ranking Geral apenas no Modo Competição e mostra animação de posição
+  const rankShowcase = $('result-rank-showcase');
+  const rankBanner = $('result-rank-banner');
+  const miniRanking = $('result-mini-ranking');
 
-  // Salva no Ranking Geral
-  const playerName = $('player-name-input').value.trim() || 'Dançarino Anônimo';
-  addLeaderboardEntry({
-    name: playerName,
-    score: result.points,
-    accuracy: result.accuracy,
-    bestCombo: result.bestCombo,
-    stageReached: result.stageReached || 1,
-    wonBombom: result.wonBombom,
-    mode: gameMode,
-    trackTitle: selected.title
-  });
+  if (gameMode === 'competition') {
+    const playerName = $('player-name-input').value.trim() || 'Jogador';
+    const saved = addLeaderboardEntry({
+      name: playerName,
+      score: result.points,
+      accuracy: result.accuracy,
+      bestCombo: result.bestCombo,
+      stageReached: result.stageReached || 1,
+      wonBombom: false,
+      mode: 'competition',
+      trackTitle: selected.title
+    });
+
+    if (rankShowcase && rankBanner && miniRanking) {
+      const compList = saved.list.filter(e => !e.mode || e.mode === 'competition');
+      const rank = compList.findIndex(e => e.id === saved.entry.id) + 1;
+      const tierClass = rank === 1 ? 'rank-gold' : rank === 2 ? 'rank-silver' : rank === 3 ? 'rank-bronze' : 'rank-normal';
+      const headline = rank === 1
+        ? '🥇 1º LUGAR · NOVO RECORDE!'
+        : rank === 2
+          ? '🥈 2º LUGAR NO RANKING!'
+          : rank === 3
+            ? '🥉 3º LUGAR NO PÓDIO!'
+            : `🏆 ${rank}º LUGAR NO RANKING`;
+
+      rankBanner.className = `result-rank-banner ${tierClass}`;
+      rankBanner.innerHTML = `<strong>${headline}</strong><small>${escapeHTML(saved.entry.name)} · de ${compList.length} ${compList.length === 1 ? 'jogador' : 'jogadores'}</small>`;
+
+      // Monta prévia animada com Top 3 + linha do próprio jogador (se estiver abaixo do Top 3)
+      miniRanking.replaceChildren();
+      const previewItems = compList.slice(0, 3).map((item, idx) => ({ item, pos: idx + 1 }));
+      if (rank > 3) {
+        previewItems.push({ item: saved.entry, pos: rank, isGap: rank > 4 });
+      }
+      previewItems.forEach(({ item, pos, isGap }, i) => {
+        if (isGap) {
+          const sep = document.createElement('div');
+          sep.className = 'mini-rank-sep';
+          sep.textContent = '• • •';
+          miniRanking.append(sep);
+        }
+        const row = document.createElement('div');
+        const isCurrent = item.id === saved.entry.id;
+        row.className = `mini-rank-row${isCurrent ? ' is-current' : ''}`;
+        row.style.animationDelay = `${0.12 + i * 0.1}s`;
+        const medal = pos === 1 ? '🥇' : pos === 2 ? '🥈' : pos === 3 ? '🥉' : `${pos}º`;
+        row.innerHTML = `
+          <span class="mini-rank-pos">${medal}</span>
+          <span class="mini-rank-name">${escapeHTML(item.name)}${isCurrent ? ' <em>(Você)</em>' : ''}</span>
+          <strong class="mini-rank-score">${item.score.toLocaleString('pt-BR')} pts</strong>
+        `;
+        miniRanking.append(row);
+      });
+
+      rankShowcase.hidden = false;
+    }
+  } else if (rankShowcase) {
+    rankShowcase.hidden = true;
+  }
 
   renderLeaderboard();
   $('results-dialog').showModal();
@@ -445,10 +547,26 @@ $('mode-competition').addEventListener('click', () => {
   $('difficulty-wrapper').style.display = 'none';
   $('competition-hint').style.display = 'flex';
   
-  // Seleciona automaticamente a faixa de competição
-  const compTrack = tracks.find(t => t.id === COMPETITION_TRACK_ID);
-  if (compTrack && selected.id !== compTrack.id) selectTrack(compTrack);
-  else updateChart();
+  // Seleciona automaticamente a faixa oficial do Modo Competição
+  const compTrack = tracks.find(t => t.id === competitionTrackId) || tracks[0];
+  if (compTrack && selected.id !== compTrack.id) {
+    filter = compTrack.category;
+    document.querySelectorAll('[data-filter]').forEach(item => {
+      const active = item.dataset.filter === filter;
+      item.classList.toggle('active', active);
+      item.setAttribute('aria-pressed', String(active));
+    });
+    selectTrack(compTrack);
+  } else {
+    updateChart();
+  }
+});
+
+$('set-challenge-track-btn')?.addEventListener('click', () => {
+  competitionTrackId = selected.id;
+  setCompetitionTrackId(selected.id);
+  renderTracks();
+  toast(`🏆 "${selected.title}" definida como Música do Desafio!`);
 });
 
 $('mode-free').addEventListener('click', () => {
@@ -483,13 +601,19 @@ async function openMqttModal() {
     }
   } catch {}
 
-  // Auto-detecta IP local do servidor
+  // Auto-detecta IP local atual do servidor (sempre atualiza se era IP de rede local antiga)
   try {
-    const res = await fetch('/api/info');
+    const res = await fetch('/api/info', { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
-      if (data.localIp && !$('esp-broker-ip').value) {
+      const currentVal = $('esp-broker-ip').value.trim();
+      const isOldLocalIp = !currentVal || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.0\.0\.1)/.test(currentVal);
+      if (data.localIp && data.localIp !== '127.0.0.1' && isOldLocalIp) {
         $('esp-broker-ip').value = data.localIp;
+      }
+      if (data.localIp && $('esp-config-status')) {
+        $('esp-config-status').textContent = `📡 IP atual desta máquina: ${data.localIp}`;
+        $('esp-config-status').style.color = '#38bdf8';
       }
     }
   } catch {}
@@ -525,17 +649,22 @@ $('mqtt-preset-local')?.addEventListener('click', async () => {
 $('esp-detect-ip-btn')?.addEventListener('click', async () => {
   try {
     $('esp-config-status').textContent = '🔍 Detectando IP da máquina...';
-    const res = await fetch('/api/info');
-    if (res.ok) {
-      const data = await res.json();
-      if (data.localIp) {
-        $('esp-broker-ip').value = data.localIp;
-        $('esp-config-status').textContent = `IP detectado: ${data.localIp} (Porta 1883)`;
-        toast(`IP detectado: ${data.localIp}`);
-      }
+    $('esp-config-status').style.color = '#38bdf8';
+    const res = await fetch('/api/info', { cache: 'no-store' });
+    if (!res.ok) throw new Error('Servidor /api/info indisponível');
+    const data = await res.json();
+    if (data.localIp && data.localIp !== '127.0.0.1') {
+      $('esp-broker-ip').value = data.localIp;
+      $('esp-config-status').textContent = `✅ IP detectado: ${data.localIp} (Porta 1883)`;
+      $('esp-config-status').style.color = '#22c55e';
+      toast(`IP detectado: ${data.localIp}`);
+    } else {
+      $('esp-config-status').textContent = '⚠️ Sem Wi-Fi ativo detectado (127.0.0.1). Conecte o notebook ao Wi-Fi/Hotspot.';
+      $('esp-config-status').style.color = '#f59e0b';
     }
   } catch {
-    $('esp-config-status').textContent = 'Não foi possível detectar o IP automaticamente.';
+    $('esp-config-status').textContent = '❌ Não foi possível detectar o IP. Abra o jogo pelo servidor (npm start em http://localhost:4173).';
+    $('esp-config-status').style.color = '#ef4444';
   }
 });
 
@@ -585,26 +714,48 @@ $('esp-save-usb-btn')?.addEventListener('click', async () => {
     const port = await navigator.serial.requestPort();
     await port.open({ baudRate: 115200 });
 
-    const encoder = new TextEncoder();
-    const writer = port.writable.getWriter();
-    await writer.write(encoder.encode(payload));
-    writer.releaseLock();
+    // Libera DTR/RTS para não travar o ESP32 em reset e aguarda o boot (~2s) antes de enviar
+    try { await port.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch {}
 
-    $('esp-config-status').textContent = `💾 Gravado na Flash! ESP32 conectando à rede "${ssid}"...`;
-    $('esp-config-status').style.color = '#f59e0b';
-
-    // Lê a resposta do ESP32 em tempo real para mostrar na tela se conectou ou falhou
     const textDecoder = new TextDecoderStream();
     const readableStreamClosed = port.readable.pipeTo(textDecoder.writable);
     const reader = textDecoder.readable.getReader();
 
+    $('esp-config-status').textContent = '⏳ Aguardando ESP32 iniciar após abrir a porta USB (2s)...';
+    $('esp-config-status').style.color = '#f59e0b';
+    await new Promise(r => setTimeout(r, 2200));
+
+    const sendPayload = async () => {
+      const encoder = new TextEncoder();
+      const writer = port.writable.getWriter();
+      try {
+        await writer.write(encoder.encode('\n' + payload));
+      } finally {
+        writer.releaseLock();
+      }
+    };
+
+    await sendPayload();
+
+    $('esp-config-status').textContent = `💾 Enviado! ESP32 gravando e conectando à rede "${ssid}"...`;
+    $('esp-config-status').style.color = '#f59e0b';
+
+    // Lê a resposta do ESP32 em tempo real (com 1 reenvio automático se não acusar recebimento em 3.5s)
     let buffer = '';
-    const timeout = Date.now() + 20000; // 20s de limite
+    let retried = false;
+    const sentAt = Date.now();
+    const timeout = Date.now() + 22000;
 
     try {
       while (Date.now() < timeout) {
+        if (!retried && Date.now() - sentAt > 3500 && !buffer.includes('Nova configuração recebida') && !buffer.includes('STATUS:WIFI_')) {
+          retried = true;
+          $('esp-config-status').textContent = `🔁 Reenviando configuração para o ESP32...`;
+          await sendPayload();
+        }
+
         const readPromise = reader.read();
-        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500));
+        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 1500));
         let readResult;
         try {
           readResult = await Promise.race([readPromise, timeoutPromise]);
@@ -647,8 +798,12 @@ $('esp-save-usb-btn')?.addEventListener('click', async () => {
   } catch (err) {
     if (err.name === 'NotFoundError') {
       $('esp-config-status').textContent = 'Nenhuma porta selecionada.';
+    } else if (/open|busy|access/i.test(err.message || '')) {
+      $('esp-config-status').textContent = '❌ Porta COM ocupada! Feche o Serial Monitor da Arduino IDE e tente novamente.';
+      $('esp-config-status').style.color = '#ef4444';
     } else {
       $('esp-config-status').textContent = 'Erro ao enviar via USB: ' + (err.message || err);
+      $('esp-config-status').style.color = '#ef4444';
     }
   }
 });
@@ -762,30 +917,120 @@ $('timing-offset').addEventListener('input', event => {
   try { localStorage.setItem('evil-dance-offset', event.target.value); } catch {}
 });
 
-$('import-button').addEventListener('click', () => { importTarget = null; $('audio-import').click(); });
-$('audio-import').addEventListener('change', async event => {
-  const file = event.target.files[0]; event.target.value = ''; if (!file) return;
+async function importAudioFile(file) {
+  if (!file) return;
   if (file.size > 50 * 1024 * 1024) { toast('Escolha um áudio de até 50 MB.'); return; }
   if (busy) return;
   const target = importTarget; importTarget = null;
-  const track = target || { id: crypto.randomUUID(), title: file.name.replace(/\.[^.]+$/, ''), artist: 'Seu áudio · nesta sessão', category: 'imported', genre: 'Importada', cover: 'local', tag: 'Seu som, seu mapa', description: 'Uma nova música para encontrar seu ritmo.' };
-  track.file = file; forgetTrack(track.id); if (!target) tracks.push(track);
-  filter = track.category;
-  document.querySelectorAll('[data-filter]').forEach(item => { const active = item.dataset.filter === filter; item.classList.toggle('active', active); item.setAttribute('aria-pressed', String(active)); });
+  const cleanTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Música importada';
+  const track = target || {
+    id: `imp-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+    title: cleanTitle,
+    artist: 'Importada nesta sessão',
+    category: 'imported',
+    genre: 'Importada',
+    cover: 'local',
+    short: cleanTitle.slice(0, 14).toUpperCase(),
+    tag: 'Importada',
+    description: 'Áudio importado pronto para gerar mapa automático.'
+  };
+  track.file = file;
+  forgetTrack(track.id);
+  if (!target) tracks.unshift(track);
+  filter = 'imported';
+  document.querySelectorAll('[data-filter]').forEach(item => {
+    const active = item.dataset.filter === filter;
+    item.classList.toggle('active', active);
+    item.setAttribute('aria-pressed', String(active));
+  });
   selectTrack(track);
-  await withBusy(async () => { if (await ensurePrepared()) toast('Áudio carregado. Sua fase está pronta para jogar.'); });
+  await withBusy(async () => {
+    if (await ensurePrepared()) toast(`✅ "${track.title}" importada e pronta para jogar!`);
+  });
+}
+
+$('import-button').addEventListener('click', () => { importTarget = null; $('audio-import').click(); });
+$('audio-import').addEventListener('change', async event => {
+  const file = event.target.files[0]; event.target.value = '';
+  await importAudioFile(file);
 });
 $('audio-import').addEventListener('cancel', () => { importTarget = null; });
 
+// Suporte a arrastar e soltar (Drag & Drop) MP3/WAV/OGG direto na lista de músicas
+const musicLibraryEl = document.querySelector('.music-library');
+if (musicLibraryEl) {
+  ['dragenter', 'dragover'].forEach(evt => musicLibraryEl.addEventListener(evt, e => {
+    e.preventDefault();
+    $('song-list')?.classList.add('drag-over');
+  }));
+  ['dragleave', 'drop'].forEach(evt => musicLibraryEl.addEventListener(evt, e => {
+    e.preventDefault();
+    $('song-list')?.classList.remove('drag-over');
+  }));
+  musicLibraryEl.addEventListener('drop', async e => {
+    const file = e.dataTransfer?.files?.[0];
+    if (file) await importAudioFile(file);
+  });
+}
+
 $('nav-how').addEventListener('click', () => { if (game) showLibrary(); $('how-to').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }); });
-$('nav-library').addEventListener('click', () => { if (game) showLibrary(); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+$('nav-library').addEventListener('click', () => { if (game) showLibrary(); setRankingSpotlight(false); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+$('nav-ranking')?.addEventListener('click', () => { if (game) showLibrary(); $('leaderboard-section')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }); });
+
+function setRankingSpotlight(active) {
+  const section = $('leaderboard-section');
+  const btn = $('ranking-fullscreen-btn');
+  if (!section || !btn) return;
+  section.classList.toggle('leaderboard-spotlight', active);
+  document.body.style.overflow = active ? 'hidden' : '';
+  btn.textContent = active ? '🎮 Voltar para o Jogo' : '📺 Destacar na Tela';
+}
+
+$('ranking-fullscreen-btn')?.addEventListener('click', () => {
+  const section = $('leaderboard-section');
+  const willActivate = !section.classList.contains('leaderboard-spotlight');
+  setRankingSpotlight(willActivate);
+  if (willActivate && document.fullscreenEnabled && !document.fullscreenElement) {
+    document.documentElement.requestFullscreen().catch(() => {});
+  } else if (!willActivate && document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  }
+});
+
+// Toggle para mostrar/ocultar a animação grande no rodapé do Ranking
+const RANKING_ART_KEY = 'evil-dance-ranking-art';
+function updateRankingArtVisibility(visible) {
+  const art = $('leaderboard-dancers');
+  const stage = $('leaderboard-top-stage');
+  const btn = $('ranking-toggle-art-btn');
+  if (art) art.hidden = !visible;
+  if (stage) stage.classList.toggle('art-hidden', !visible);
+  if (btn) btn.textContent = visible ? '🕺 Ocultar animação' : '🕺 Mostrar animação';
+  try { localStorage.setItem(RANKING_ART_KEY, visible ? '1' : '0'); } catch {}
+}
+let rankingArtVisible = true;
+try {
+  const savedArt = localStorage.getItem(RANKING_ART_KEY);
+  if (savedArt === '0') rankingArtVisible = false;
+} catch {}
+updateRankingArtVisibility(rankingArtVisible);
+
+$('ranking-toggle-art-btn')?.addEventListener('click', () => {
+  rankingArtVisible = !rankingArtVisible;
+  updateRankingArtVisibility(rankingArtVisible);
+});
+
+window.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && $('leaderboard-section')?.classList.contains('leaderboard-spotlight')) {
+    setRankingSpotlight(false);
+  }
+});
 window.addEventListener('resize', () => drawWaveform());
 
 // Inicialização
 $('difficulty-wrapper').style.display = 'none'; // Inicia no Modo Competição
 $('competition-hint').style.display = 'flex';
-renderTracks();
-drawWaveform();
+selectTrack(selected);
 renderLeaderboard();
 
 // Easter egg do vídeo

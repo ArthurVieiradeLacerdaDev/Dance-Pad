@@ -51,12 +51,12 @@ test('Pausas de silêncio no meio da música não recebem notas', () => {
 
 test('Janelas de julgamento são simétricas e independem dos FPS', () => {
   for (const sign of [-1, 1]) {
-    assert.equal(judgeTiming(.065 * sign), 'perfect');
-    assert.equal(judgeTiming(.066 * sign), 'good');
-    assert.equal(judgeTiming(.12 * sign), 'good');
-    assert.equal(judgeTiming(.121 * sign), 'ok');
-    assert.equal(judgeTiming(.18 * sign), 'ok');
-    assert.equal(judgeTiming(.181 * sign), null);
+    assert.equal(judgeTiming(.13 * sign), 'perfect');
+    assert.equal(judgeTiming(.131 * sign), 'good');
+    assert.equal(judgeTiming(.22 * sign), 'good');
+    assert.equal(judgeTiming(.221 * sign), 'ok');
+    assert.equal(judgeTiming(.28 * sign), 'ok');
+    assert.equal(judgeTiming(.281 * sign), null);
   }
 });
 

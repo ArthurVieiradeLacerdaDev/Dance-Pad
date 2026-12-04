@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { createReadStream, existsSync } from 'node:fs';
+import { createReadStream, existsSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { dirname, resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,8 +23,8 @@ function checkPort(portNum) {
 }
 
 async function startMosquittoIfNeeded() {
-  const isRunning = await checkPort(1883);
-  if (isRunning) {
+  const wsRunning = await checkPort(9001);
+  if (wsRunning) {
     console.log('📡 Mosquitto Broker já está ativo na porta 1883 / 9001.');
     return;
   }
@@ -45,7 +45,24 @@ async function startMosquittoIfNeeded() {
 
   if (!execPath) return;
 
-  const confPath = resolve(root, 'str_mosquitto.conf');
+  const localhost1883Busy = await checkPort(1883);
+  const localIp = getLocalIp();
+  let confPath = resolve(root, 'str_mosquitto.conf');
+
+  // Se o serviço padrão do Windows já ocupou 127.0.0.1:1883, faz bind direto no IP Wi-Fi da máquina + WebSockets 9001
+  if (localhost1883Busy && localIp && localIp !== '127.0.0.1') {
+    confPath = resolve(root, 'str_mosquitto_active.conf');
+    const dynamicConf = [
+      'allow_anonymous true',
+      `listener 1883 ${localIp}`,
+      'protocol mqtt',
+      'listener 9001 0.0.0.0',
+      'protocol websockets',
+      ''
+    ].join('\n');
+    writeFileSync(confPath, dynamicConf, 'utf8');
+  }
+
   try {
     const child = spawn(execPath, ['-c', confPath], {
       detached: true,
@@ -53,7 +70,7 @@ async function startMosquittoIfNeeded() {
     });
     child.unref();
     console.log('🚀 Mosquitto Broker iniciado automaticamente pelo servidor Web!');
-    console.log('   - Porta TCP (ESP32): 1883');
+    console.log(`   - Porta TCP (ESP32): ${localhost1883Busy ? localIp : '0.0.0.0'}:1883`);
     console.log('   - Porta WebSockets (Site): 9001');
   } catch (err) {
     console.warn('⚠️ Não foi possível iniciar Mosquitto automaticamente:', err.message);

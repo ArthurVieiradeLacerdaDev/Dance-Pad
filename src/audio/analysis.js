@@ -142,10 +142,10 @@ export function analyzePCM(samples, sampleRate = SAMPLE_RATE) {
 }
 
 export const LEVELS = {
-  easy: { label: 'Primeiros passos', stride: 2, minGap: .65, travel: 2.65 },
-  normal: { label: 'No ritmo', stride: 1, minGap: .36, travel: 2.25 },
-  hard: { label: 'Desafio', stride: .5, minGap: .25, travel: 1.9 },
-  progressive: { label: 'Modo Competição (Progressivo 🍬)', stride: 1, minGap: .36, travel: 2.25 }
+  easy: { label: 'Primeiros passos', stride: 2, minGap: .68, travel: 2.5 },
+  normal: { label: 'No ritmo', stride: 1, minGap: .42, travel: 2.2 },
+  hard: { label: 'Desafio', stride: .5, minGap: .26, travel: 1.95 },
+  progressive: { label: 'Modo Competição (Progressivo)', stride: 1, minGap: .42, travel: 2.2 }
 };
 
 export function generateChart(analysis, { difficulty = 'easy', duration = 60, bpm: manualBpm } = {}) {
@@ -160,16 +160,17 @@ export function generateChart(analysis, { difficulty = 'easy', duration = 60, bp
   let onsetIndex = 0;
 
   if (difficulty === 'progressive') {
-    // Modo Competição: 3 fases dentro da partida (ex: 75s ou duration total)
-    // Fase 1 (0 a 33%): stride 2 (passos espaçados)
-    // Fase 2 (33% a 66%): stride 1 (ritmo principal - META DO BOMBOM 🍬)
-    // Fase 3 (66% a 100%): stride 0.5 (alta densidade - DISPUTA TOP 1 🏆)
-    const tFase2 = limit * 0.33;
-    const tFase3 = limit * 0.66;
+    // Modo Competição calibrado para controlador de mesa ESP32 + MQTT:
+    // Fase 1 (0% a 30%): stride 2 (aquecimento espaçado)
+    // Fase 2 (30% a 70%): stride 1 (ritmo principal constante)
+    // Fase 3 (70% a 100%): stride 0.5 com filtro de ataques fortes (sprint final jogável)
+    const tFase2 = limit * 0.30;
+    const tFase3 = limit * 0.70;
+    let stepIndex = 0;
 
-    for (let gridTime = phase; gridTime < limit - .35; ) {
+    for (let gridTime = phase; gridTime < limit - .35; stepIndex++) {
       const currentStride = gridTime < tFase2 ? 2 : gridTime < tFase3 ? 1 : 0.5;
-      const currentMinGap = gridTime < tFase2 ? 0.60 : gridTime < tFase3 ? 0.35 : 0.22;
+      const currentMinGap = gridTime < tFase2 ? 0.65 : gridTime < tFase3 ? 0.44 : 0.28;
       const stage = gridTime < tFase2 ? 1 : gridTime < tFase3 ? 2 : 3;
 
       if (gridTime >= .75) {
@@ -182,11 +183,10 @@ export function generateChart(analysis, { difficulty = 'easy', duration = 60, bp
             if (Math.abs(candidate.time - gridTime) <= .1 && (!nearest || Math.abs(candidate.time - gridTime) < Math.abs(nearest.time - gridTime))) nearest = candidate;
           }
 
-          let skip = false;
-          if (stage === 3 && (!nearest || nearest.strength < .25)) skip = false;
+          const skipOffbeat = stage === 3 && (stepIndex % 2 === 1) && (!nearest || nearest.strength < .35);
 
           const time = nearest ? nearest.time : gridTime;
-          if (time >= .6 && time <= limit - .3 && (!notes.length || time - notes.at(-1).time >= currentMinGap)) {
+          if (!skipOffbeat && time >= .6 && time <= limit - .3 && (!notes.length || time - notes.at(-1).time >= currentMinGap)) {
             const bands = nearest?.bands || [1, .5, .25];
             const dominant = bands.indexOf(Math.max(...bands));
             const pools = [['UP', 'DOWN'], ['LEFT', 'RIGHT'], ['RIGHT', 'UP']];
@@ -213,8 +213,8 @@ export function generateChart(analysis, { difficulty = 'easy', duration = 60, bp
       const candidate = analysis.onsets[j];
       if (Math.abs(candidate.time - gridTime) <= .1 && (!nearest || Math.abs(candidate.time - gridTime) < Math.abs(nearest.time - gridTime))) nearest = candidate;
     }
-    // Eighth-note decorations only appear when an actual nearby attack exists.
-    if (difficulty === 'hard' && beat % 2 && (!nearest || nearest.strength < .25)) continue;
+    // Eighth-note decorations only appear when a strong nearby attack exists.
+    if (difficulty === 'hard' && beat % 2 && (!nearest || nearest.strength < .35)) continue;
     const time = nearest ? nearest.time : gridTime;
     if (time < .6 || time > limit - .3 || (notes.length && time - notes.at(-1).time < level.minGap)) continue;
     const bands = nearest?.bands || [1, .5, .25];
